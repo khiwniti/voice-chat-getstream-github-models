@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vox Chat Assistant</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js"></script>
+    <script src="https://unpkg.com/feather-icons"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    animation: {
+                        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                        'bounce-gentle': 'bounce 2s infinite',
+                        'fade-in': 'fadeIn 0.3s ease-in-out',
+                        'slide-up': 'slideUp 0.3s ease-out',
+                        'wave': 'wave 1.5s ease-in-out infinite',
+                        'recording': 'recording 1.5s ease-in-out infinite'
+                    },
+                    keyframes: {
+                        fadeIn: {
+                            '0%': { opacity: '0' },
+                            '100%': { opacity: '1' }
+                        },
+                        slideUp: {
+                            '0%': { transform: 'translateY(20px)', opacity: '0' },
+                            '100%': { transform: 'translateY(0)', opacity: '1' }
+                        },
+                        wave: {
+                            '0%, 100%': { transform: 'scaleY(1)' },
+                            '50%': { transform: 'scaleY(1.5)' }
+                        },
+                        recording: {
+                            '0%, 100%': { transform: 'scale(1)', opacity: '1' },
+                            '50%': { transform: 'scale(1.1)', opacity: '0.8' }
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 min-h-screen">
+    <!-- Main Content -->
+    <div class="container mx-auto px-4 py-8">
+        <header class="text-center mb-12">
+            <h1 class="text-4xl font-bold text-gray-800 dark:text-white mb-4">Welcome to Vox Assistant</h1>
+            <p class="text-gray-600 dark:text-gray-300">Experience the future of voice and text interaction</p>
+        </header>
+
+        <!-- Feature Cards -->
+        <div class="grid md:grid-cols-3 gap-6 max-w-6xl mx-auto mb-12">
+            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-6 transform transition hover:scale-105">
+                <div class="text-blue-500 mb-4">
+                    <i data-feather="mic" class="w-12 h-12"></i>
+                </div>
+                <h3 class="text-xl font-semibold text-gray-800 dark:text-white mb-2">Voice Input</h3>
+                <p class="text-gray-600 dark:text-gray-300">Speak naturally and get instant responses with our advanced voice recognition.</p>
+            </div>
+            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-6 transform transition hover:scale-105">
+                <div class="text-green-500 mb-4">
+                    <i data-feather="message-circle" class="w-12 h-12"></i>
+                </div>
+                <h3 class="text-xl font-semibold text-gray-800 dark:text-white mb-2">Text Chat</h3>
+                <p class="text-gray-600 dark:text-gray-300">Switch seamlessly between voice and text for flexible communication.</p>
+            </div>
+            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-6 transform transition hover:scale-105">
+                <div class="text-purple-500 mb-4">
+                    <i data-feather="settings" class="w-12 h-12"></i>
+                </div>
+                <h3 class="text-xl font-semibold text-gray-800 dark:text-white mb-2">Human in Loop</h3>
+                <p class="text-gray-600 dark:text-gray-300">Get human assistance when AI isn't enough for complex queries.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Chat Widget -->
+    <div id="chatWidget" class="fixed bottom-6 right-6 z-50">
+        <!-- Chat Toggle Button -->
+        <button id="chatToggle" class="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-full p-4 shadow-2xl transform transition-all duration-300 hover:scale-110 group">
+            <i data-feather="message-circle" class="w-6 h-6"></i>
+            <span class="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center animate-bounce-gentle" id="notificationBadge">1</span>
+        </button>
+
+        <!-- Chat Container -->
+        <div id="chatContainer" class="hidden absolute bottom-20 right-0 w-96 h-[600px] bg-white dark:bg-gray-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-slide-up">
+            <!-- Chat Header -->
+            <div class="bg-gradient-to-r from-blue-500 to-blue-600 text-white p-4 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="relative">
+                        <div class="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
+                            <i data-feather="bot" class="w-5 h-5"></i>
+                        </div>
+                        <div class="absolute bottom-0 right-0 w-3 h-3 bg-green-400 rounded-full border-2 border-white"></div>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold">Vox Assistant</h3>
+                        <p class="text-xs opacity-90">Always here to help</p>
+                    </div>
+                </div>
+                <button id="closeChat" class="hover:bg-white/20 rounded-lg p-1 transition">
+                    <i data-feather="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Messages Area -->
+            <div id="messagesArea" class="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50 dark:bg-gray-900">
+                <!-- Welcome Message -->
+                <div class="flex items-start gap-3 animate-fade-in">
+                    <div class="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center flex-shrink-0">
+                        <i data-feather="bot" class="w-4 h-4 text-white"></i>
+                    </div>
+                    <div class="bg-white dark:bg-gray-800 rounded-lg p-3 max-w-[80%] shadow-sm">
+                        <p class="text-sm text-gray-800 dark:text-gray-200">Hello! 👋 I'm your Vox Assistant. You can type or speak to me. How can I help you today?</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Voice Visualization -->
+            <div id="voiceVisualization" class="hidden bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 p-4">
+                <div class="flex items-center justify-center gap-1">
+                    <div class="w-1 bg-blue-500 rounded animate-wave" style="height: 20px; animation-delay: 0ms;"></div>
+                    <div class="w-1 bg-blue-500 rounded animate-wave" style="height: 30px; animation-delay: 100ms;"></div>
+                    <div class="w-1 bg-blue-500 rounded animate-wave" style="height: 25px; animation-delay: 200ms;"></div>
+                    <div class="w-1 bg-blue-500 rounded animate-wave" style="height: 35px; animation-delay: 300ms;"></div>
+                    <div class="w-1 bg-blue-500 rounded animate-wave" style="height: 28px; animation-delay: 400ms;"></div>
+                    <div class="w-1 bg-blue-500 rounded animate-wave" style="height: 32px; animation-delay: 500ms;"></div>
+                    <div class="w-1 bg-blue-500 rounded animate-wave" style="height: 22px; animation-delay: 600ms;"></div>
+                </div>
+                <p class="text-center text-sm text-gray-500 dark:text-gray-400 mt-2">Listening...</p>
+            </div>
+
+            <!-- Input Area -->
+            <div class="bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 p-4">
+                <div class="flex items-center gap-2">
+                    <!-- Voice Button -->
+                    <button id="voiceBtn" class="p-3 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition group">
+                        <i data-feather="mic" class="w-5 h-5 text-gray-600 dark:text-gray-300 group-hover:text-blue-500"></i>
+                    </button>
+                    
+                    <!-- Text Input -->
+                    <input 
+                        type="text" 
+                        id="messageInput" 
+                        placeholder="Type your message..."
+                        class="flex-1 px-4 py-2 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                    
+                    <!-- Send Button -->
+                    <button id="sendBtn" class="p-3 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition">
+                        <i data-feather="send" class="w-5 h-5"></i>
+                    </button>
+                </div>
+                
+                <!-- Toggle Buttons -->
+                <div class="flex gap-2 mt-3">
+                    <button id="textModeBtn" class="flex-1 py-2 px-3 bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-lg text-sm font-medium transition">
+                        <i data-feather="type" class="w-4 h-4 inline mr-1"></i> Text Mode
+                    </button>
+                    <button id="voiceModeBtn" class="flex-1 py-2 px-3 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400 rounded-lg text-sm font-medium transition hover:bg-gray-200 dark:hover:bg-gray-600">
+                        <i data-feather="mic" class="w-4 h-4 inline mr-1"></i> Voice Mode
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+    <script>feather.replace();</script>
+<script src="https://huggingface.co/deepsite/deepsite-badge.js"></script>
+</body>
+</html>
