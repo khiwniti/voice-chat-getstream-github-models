@@ -8,6 +8,7 @@ import { optionalAuth, getCurrentUser } from "./auth";
 import { recordVoiceMessage, recordAIRequest, recordError } from "./monitoring";
 import { streamVideoService } from "./stream-video";
 import elevenLabsService from "./elevenlabs-tts";
+import tavilyService from "./tavily-research";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const aiClient = new GitHubModelsClient();
@@ -581,6 +582,160 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
     }
+  });
+
+  // ============================================================================
+  // Tavily Research & Web Search Routes
+  // ============================================================================
+
+  // Check if Tavily is configured
+  app.get("/api/research/status", (req, res) => {
+    const isConfigured = tavilyService.isConfigured();
+    res.json({
+      configured: isConfigured,
+      service: "Tavily",
+    });
+  });
+
+  // Perform web search
+  app.post("/api/research/search", async (req, res) => {
+    try {
+      if (!tavilyService.isConfigured()) {
+        return res.status(503).json({
+          error: "Tavily not configured. Please set TAVILY_API_KEY.",
+          code: "TAVILY_NOT_CONFIGURED",
+        });
+      }
+
+      const {
+        query,
+        searchDepth = "basic",
+        maxResults = 5,
+        includeImages = false,
+        includeAnswer = true,
+      } = req.body;
+
+      if (!query) {
+        return res.status(400).json({ error: "Query is required" });
+      }
+
+      console.log(`🔍 Research search: "${query}"`);
+
+      const results = await tavilyService.search({
+        query,
+        searchDepth,
+        maxResults,
+        includeImages,
+        includeAnswer,
+      });
+
+      res.json(results);
+    } catch (error: any) {
+      console.error("❌ Tavily search error:", error);
+      recordError(
+        error as Error,
+        "/api/research/search",
+        "TAVILY_SEARCH_ERROR",
+      );
+      res.status(500).json({
+        error: error.message || "Search failed",
+        code: "TAVILY_SEARCH_ERROR",
+      });
+    }
+  });
+
+  // Quick search (simple queries)
+  app.post("/api/research/quick", async (req, res) => {
+    try {
+      if (!tavilyService.isConfigured()) {
+        return res.status(503).json({
+          error: "Tavily not configured",
+          code: "TAVILY_NOT_CONFIGURED",
+        });
+      }
+
+      const { query } = req.body;
+
+      if (!query) {
+        return res.status(400).json({ error: "Query is required" });
+      }
+
+      const result = await tavilyService.quickSearch(query);
+      res.json(result);
+    } catch (error: any) {
+      console.error("Quick search error:", error);
+      res.status(500).json({ error: "Quick search failed" });
+    }
+  });
+
+  // Deep search (comprehensive research)
+  app.post("/api/research/deep", async (req, res) => {
+    try {
+      if (!tavilyService.isConfigured()) {
+        return res.status(503).json({
+          error: "Tavily not configured",
+          code: "TAVILY_NOT_CONFIGURED",
+        });
+      }
+
+      const { query } = req.body;
+
+      if (!query) {
+        return res.status(400).json({ error: "Query is required" });
+      }
+
+      console.log(`🔍 Deep research: "${query}"`);
+
+      const results = await tavilyService.deepSearch(query);
+      res.json(results);
+    } catch (error: any) {
+      console.error("Deep search error:", error);
+      res.status(500).json({ error: "Deep search failed" });
+    }
+  });
+
+  // Get context for AI (RAG)
+  app.post("/api/research/context", async (req, res) => {
+    try {
+      if (!tavilyService.isConfigured()) {
+        return res.status(503).json({
+          error: "Tavily not configured",
+          code: "TAVILY_NOT_CONFIGURED",
+        });
+      }
+
+      const { query, maxResults = 3 } = req.body;
+
+      if (!query) {
+        return res.status(400).json({ error: "Query is required" });
+      }
+
+      const context = await tavilyService.searchForContext(query, maxResults);
+      res.json({ query, context });
+    } catch (error: any) {
+      console.error("Context search error:", error);
+      res.status(500).json({ error: "Context search failed" });
+    }
+  });
+
+  // Check if message needs web search
+  app.post("/api/research/needs-search", (req, res) => {
+    const { message } = req.body;
+
+    if (!message) {
+      return res.status(400).json({ error: "Message is required" });
+    }
+
+    const needsSearch = tavilyService.needsWebSearch(message);
+    const searchQuery = needsSearch
+      ? tavilyService.generateSearchQuery(message)
+      : null;
+
+    res.json({
+      needsSearch,
+      searchQuery,
+      originalMessage: message,
+    });
   });
 
   const httpServer = createServer(app);
