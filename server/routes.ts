@@ -4,12 +4,19 @@ import { storage } from "./storage";
 import { GitHubModelsClient } from "./github-models";
 import { insertMessageSchema } from "@shared/schema";
 import { z } from "zod";
+import { optionalAuth, getCurrentUser } from "./auth";
+import { recordVoiceMessage, recordAIRequest, recordError } from "./monitoring";
+import { streamVideoService } from "./stream-video";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const aiClient = new GitHubModelsClient();
 
-  // Get all messages
-  app.get("/api/messages", async (_req, res) => {
+  // Get all messages (with optional auth)
+  app.get("/api/messages", optionalAuth, async (req, res) => {
+    const user = getCurrentUser(req);
+    if (user) {
+      console.log(`📨 Fetching messages for user: ${user.username || user.id}`);
+    }
     try {
       const messages = await storage.getMessages();
       res.json(messages);
@@ -19,30 +26,52 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Send a message and get AI response
-  app.post("/api/messages", async (req, res) => {
+  // Send a message and get AI response (with optional auth)
+  app.post("/api/messages", optionalAuth, async (req, res) => {
+    const user = getCurrentUser(req);
+    if (user) {
+      console.log(`💬 Message from user: ${user.username || user.id}`);
+    }
     try {
       const validatedData = insertMessageSchema.parse(req.body);
-      
-      // Store user message
+
+      // Track voice/text message
+      recordVoiceMessage(
+        validatedData.outputMode === "voice" ? "voice" : "text",
+        false,
+      );
+
+      // Store user message with mode information
       const userMessage = await storage.addMessage(validatedData);
 
       // Get conversation history for context (last 10 messages)
       const allMessages = await storage.getMessages();
       const recentMessages = allMessages.slice(-10);
-      const conversationHistory = recentMessages.map(msg => ({
+      const conversationHistory = recentMessages.map((msg) => ({
         role: msg.role as "user" | "assistant",
         content: msg.content,
       }));
 
       try {
-        // Get AI response
-        const aiResponse = await aiClient.chat(validatedData.content, conversationHistory);
+        // Determine if this is voice mode (for AI prompt optimization)
+        const isVoiceMode = validatedData.outputMode === "voice";
 
-        // Store AI response
+        // Get AI response with mode awareness
+        const aiResponse = await aiClient.chat(
+          validatedData.content,
+          conversationHistory,
+          isVoiceMode,
+        );
+
+        // Track successful AI request
+        recordAIRequest(true);
+
+        // Store AI response with matching output mode
         const assistantMessage = await storage.addMessage({
           role: "assistant",
           content: aiResponse,
+          inputMode: validatedData.outputMode, // AI's input is user's output mode
+          outputMode: validatedData.outputMode, // Keep same mode for response
         });
 
         // Return both messages
@@ -51,39 +80,310 @@ export async function registerRoutes(app: Express): Promise<Server> {
           assistantMessage,
         });
       } catch (aiError: any) {
+        // Track failed AI request
+        recordAIRequest(false);
+        recordError(aiError, "/api/messages", "AI_ERROR");
+
         // Check if it's a token configuration error
         if (aiError.message?.includes("token not configured")) {
-          res.status(503).json({ 
-            error: "AI service not configured. Please set up your GitHub token to enable AI responses.",
-            code: "TOKEN_NOT_CONFIGURED"
+          res.status(503).json({
+            error:
+              "AI service not configured. Please set up your GitHub token to enable AI responses.",
+            code: "TOKEN_NOT_CONFIGURED",
           });
         } else {
           // Other AI errors
           console.error("AI processing error:", aiError);
-          res.status(500).json({ 
-            error: aiError.message || "Failed to get AI response. Please try again.",
-            code: "AI_ERROR"
+          res.status(500).json({
+            error:
+              aiError.message || "Failed to get AI response. Please try again.",
+            code: "AI_ERROR",
           });
         }
       }
     } catch (error) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: "Invalid message format", details: error.errors });
+        recordError(
+          new Error("Validation error"),
+          "/api/messages",
+          "VALIDATION_ERROR",
+        );
+        res
+          .status(400)
+          .json({ error: "Invalid message format", details: error.errors });
       } else {
+        recordError(error as Error, "/api/messages", "UNKNOWN_ERROR");
         console.error("Error processing message:", error);
         res.status(500).json({ error: "Failed to process message" });
       }
     }
   });
 
-  // Clear all messages
-  app.delete("/api/messages", async (_req, res) => {
+  // Clear all messages (with optional auth)
+  app.delete("/api/messages", optionalAuth, async (req, res) => {
+    const user = getCurrentUser(req);
+    if (user) {
+      console.log(`🗑️ Clearing messages for user: ${user.username || user.id}`);
+    }
     try {
       await storage.clearMessages();
       res.json({ success: true });
     } catch (error) {
       console.error("Error clearing messages:", error);
       res.status(500).json({ error: "Failed to clear messages" });
+    }
+  });
+
+  // Streaming endpoint for real-time voice responses (with optional auth)
+  app.post("/api/messages/stream", optionalAuth, async (req, res) => {
+    const user = getCurrentUser(req);
+    if (user) {
+      console.log(
+        `🎤 Streaming message from user: ${user.username || user.id}`,
+      );
+    }
+    try {
+      const validatedData = insertMessageSchema.parse(req.body);
+
+      // Track streaming voice message
+      recordVoiceMessage("voice", true);
+
+      // Store user message with mode information
+      const userMessage = await storage.addMessage(validatedData);
+
+      // Get conversation history for context (last 10 messages)
+      const allMessages = await storage.getMessages();
+      const recentMessages = allMessages.slice(-10);
+      const conversationHistory = recentMessages.map((msg) => ({
+        role: msg.role as "user" | "assistant",
+        content: msg.content,
+      }));
+
+      // Set up SSE headers
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.flushHeaders();
+
+      try {
+        // Determine if this is voice mode
+        const isVoiceMode = validatedData.outputMode === "voice";
+
+        let fullResponse = "";
+
+        // Stream AI response
+        const stream = aiClient.chatStream(
+          validatedData.content,
+          conversationHistory,
+          isVoiceMode,
+        );
+
+        for await (const chunk of stream) {
+          fullResponse += chunk;
+
+          // Send chunk to client
+          res.write(`data: ${JSON.stringify({ chunk, done: false })}\n\n`);
+        }
+
+        // Send completion signal
+        res.write(`data: ${JSON.stringify({ chunk: "", done: true })}\n\n`);
+        res.end();
+
+        // Track successful AI streaming request
+        recordAIRequest(true);
+
+        // Store complete AI response
+        await storage.addMessage({
+          role: "assistant",
+          content: fullResponse,
+          inputMode: validatedData.outputMode,
+          outputMode: validatedData.outputMode,
+        });
+
+        console.log("✅ Streaming completed and message stored");
+      } catch (aiError: any) {
+        // Track failed streaming request
+        recordAIRequest(false);
+        recordError(aiError, "/api/messages/stream", "STREAMING_ERROR");
+
+        console.error("❌ Streaming AI error:", aiError);
+        res.write(
+          `data: ${JSON.stringify({
+            error: aiError.message || "Failed to get AI response",
+            code: aiError.message?.includes("token")
+              ? "TOKEN_NOT_CONFIGURED"
+              : "AI_ERROR",
+            done: true,
+          })}\n\n`,
+        );
+        res.end();
+      }
+    } catch (error) {
+      recordError(error as Error, "/api/messages/stream", "STREAMING_ERROR");
+      console.error("❌ Streaming endpoint error:", error);
+      if (error instanceof z.ZodError) {
+        res
+          .status(400)
+          .json({ error: "Invalid message format", details: error.errors });
+      } else {
+        res.status(500).json({ error: "Failed to process streaming request" });
+      }
+    }
+  });
+
+  // Stream Video SDK Routes (NEW - Ultra-Low Latency Voice)
+
+  // Generate Stream Video credentials
+  app.get("/api/stream/credentials", optionalAuth, async (req, res) => {
+    const user = getCurrentUser(req);
+    if (user) {
+      console.log(`🎥 Generating Stream credentials for user: ${user.username || user.id}`);
+    }
+
+    try {
+      if (!streamVideoService.isAvailable()) {
+        return res.status(503).json({
+          error: "Stream Video service not configured. Please set STREAM_API_KEY and STREAM_API_SECRET environment variables.",
+          code: "STREAM_NOT_CONFIGURED",
+        });
+      }
+
+      const credentials = await streamVideoService.generateCallCredentials(user?.id);
+
+      res.json(credentials);
+    } catch (error) {
+      console.error("Error generating Stream credentials:", error);
+      recordError(error as Error, "/api/stream/credentials", "STREAM_CREDENTIALS_ERROR");
+      res.status(500).json({
+        error: "Failed to generate call credentials",
+        code: "STREAM_CREDENTIALS_ERROR"
+      });
+    }
+  });
+
+  // Connect AI agent to call
+  app.post("/api/stream/:callType/:callId/connect", optionalAuth, async (req, res) => {
+    const user = getCurrentUser(req);
+    if (user) {
+      console.log(`🤖 Connecting AI agent for user: ${user.username || user.id}`);
+    }
+
+    try {
+      const { callType, callId } = req.params;
+
+      if (!streamVideoService.isAvailable()) {
+        return res.status(503).json({
+          error: "Stream Video service not configured",
+          code: "STREAM_NOT_CONFIGURED",
+        });
+      }
+
+      await streamVideoService.connectAIAgent(callType, callId);
+
+      res.json({
+        success: true,
+        message: "AI agent connected successfully"
+      });
+    } catch (error: any) {
+      console.error("Error connecting AI agent:", error);
+      recordError(error as Error, "/api/stream/connect", "STREAM_AGENT_ERROR");
+
+      // Check for specific error types
+      if (error.message?.includes("OpenAI")) {
+        return res.status(503).json({
+          error: "OpenAI API key not configured. Please set OPENAI_API_KEY environment variable.",
+          code: "OPENAI_NOT_CONFIGURED"
+        });
+      }
+
+      res.status(500).json({
+        error: error.message || "Failed to connect AI agent",
+        code: "STREAM_AGENT_ERROR"
+      });
+    }
+  });
+
+  // Get call details
+  app.get("/api/stream/:callType/:callId", optionalAuth, async (req, res) => {
+    try {
+      const { callType, callId } = req.params;
+
+      if (!streamVideoService.isAvailable()) {
+        return res.status(503).json({
+          error: "Stream Video service not configured",
+          code: "STREAM_NOT_CONFIGURED",
+        });
+      }
+
+      const details = await streamVideoService.getCallDetails(callType, callId);
+
+      res.json(details);
+    } catch (error) {
+      console.error("Error getting call details:", error);
+      recordError(error as Error, "/api/stream/details", "STREAM_CALL_ERROR");
+      res.status(500).json({
+        error: "Failed to get call details",
+        code: "STREAM_CALL_ERROR"
+      });
+    }
+  });
+
+  // End call
+  app.post("/api/stream/:callType/:callId/end", optionalAuth, async (req, res) => {
+    const user = getCurrentUser(req);
+    if (user) {
+      console.log(`📞 Ending call for user: ${user.username || user.id}`);
+    }
+
+    try {
+      const { callType, callId } = req.params;
+
+      if (!streamVideoService.isAvailable()) {
+        return res.status(503).json({
+          error: "Stream Video service not configured",
+          code: "STREAM_NOT_CONFIGURED",
+        });
+      }
+
+      await streamVideoService.endCall(callType, callId);
+
+      res.json({
+        success: true,
+        message: "Call ended successfully"
+      });
+    } catch (error) {
+      console.error("Error ending call:", error);
+      recordError(error as Error, "/api/stream/end", "STREAM_END_ERROR");
+      res.status(500).json({
+        error: "Failed to end call",
+        code: "STREAM_END_ERROR"
+      });
+    }
+  });
+
+  // List active calls (admin/debug endpoint)
+  app.get("/api/stream/calls/active", optionalAuth, async (req, res) => {
+    try {
+      if (!streamVideoService.isAvailable()) {
+        return res.status(503).json({
+          error: "Stream Video service not configured",
+          code: "STREAM_NOT_CONFIGURED",
+        });
+      }
+
+      const calls = await streamVideoService.listActiveCalls();
+
+      res.json({
+        calls,
+        count: calls.length
+      });
+    } catch (error) {
+      console.error("Error listing calls:", error);
+      recordError(error as Error, "/api/stream/calls", "STREAM_LIST_ERROR");
+      res.status(500).json({
+        error: "Failed to list active calls",
+        code: "STREAM_LIST_ERROR"
+      });
     }
   });
 

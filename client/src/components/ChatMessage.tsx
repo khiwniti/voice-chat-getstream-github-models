@@ -1,4 +1,4 @@
-import { Bot, User } from "lucide-react";
+import { Bot, User, Mic, Type } from "lucide-react";
 import { type Message } from "@shared/schema";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
@@ -8,6 +8,7 @@ interface ChatMessageProps {
 
 export function ChatMessage({ message }: ChatMessageProps) {
   const isBot = message.role === "assistant";
+  const isVoiceMessage = message.inputMode === "voice" || message.outputMode === "voice";
 
   return (
     <div
@@ -21,7 +22,7 @@ export function ChatMessage({ message }: ChatMessageProps) {
           </AvatarFallback>
         </Avatar>
       )}
-      
+
       <div
         className={`rounded-lg p-3 max-w-[80%] shadow-sm ${
           isBot
@@ -30,6 +31,14 @@ export function ChatMessage({ message }: ChatMessageProps) {
         }`}
       >
         <p className="text-sm whitespace-pre-wrap break-words">{message.content}</p>
+
+        {/* Mode indicator badge */}
+        {isVoiceMessage && (
+          <div className="flex items-center gap-1 mt-2 pt-2 border-t border-border/50">
+            <Mic className="h-3 w-3 opacity-60" />
+            <span className="text-xs opacity-60">Voice message</span>
+          </div>
+        )}
       </div>
 
       {!isBot && (

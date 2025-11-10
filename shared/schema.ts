@@ -9,11 +9,16 @@ export const messages = pgTable("messages", {
   role: text("role").notNull(), // 'user' or 'assistant'
   content: text("content").notNull(),
   timestamp: timestamp("timestamp").notNull().defaultNow(),
+  inputMode: text("input_mode"), // 'text' or 'voice' - how user sent the message
+  outputMode: text("output_mode"), // 'text' or 'voice' - how AI should respond
 });
 
 export const insertMessageSchema = createInsertSchema(messages).omit({
   id: true,
   timestamp: true,
+}).extend({
+  inputMode: z.enum(["text", "voice"]).optional(),
+  outputMode: z.enum(["text", "voice"]).optional(),
 });
 
 export type InsertMessage = z.infer<typeof insertMessageSchema>;

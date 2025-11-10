@@ -1,20 +1,38 @@
+import "dotenv/config";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
+import { setupSession, registerAuthRoutes, rateLimit } from "./auth";
+import { setupSecurityHeaders } from "./security";
+import { setupMonitoring, registerMonitoringRoutes } from "./monitoring";
 
 const app = express();
 
-declare module 'http' {
+declare module "http" {
   interface IncomingMessage {
-    rawBody: unknown
+    rawBody: unknown;
   }
 }
-app.use(express.json({
-  verify: (req, _res, buf) => {
-    req.rawBody = buf;
-  }
-}));
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  }),
+);
 app.use(express.urlencoded({ extended: false }));
+
+// Setup security headers (CORS, CSP, etc.)
+setupSecurityHeaders(app);
+
+// Setup session management
+setupSession(app);
+
+// Apply rate limiting globally
+app.use(rateLimit(100, 15 * 60 * 1000)); // 100 requests per 15 minutes
+
+// Setup monitoring and metrics
+setupMonitoring(app);
 
 app.use((req, res, next) => {
   const start = Date.now();
@@ -47,6 +65,12 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  // Register authentication routes
+  registerAuthRoutes(app);
+
+  // Register monitoring routes
+  registerMonitoringRoutes(app);
+
   const server = await registerRoutes(app);
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
@@ -70,12 +94,31 @@ app.use((req, res, next) => {
   // Other ports are firewalled. Default to 5000 if not specified.
   // this serves both the API and the client.
   // It is the only port that is not firewalled.
-  const port = parseInt(process.env.PORT || '5000', 10);
-  server.listen({
-    port,
-    host: "0.0.0.0",
-    reusePort: true,
-  }, () => {
+  const port = parseInt(process.env.PORT || "5000", 10);
+
+  server.on("error", (err: any) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(
+        `❌ Port ${port} is already in use. Please stop other services or use a different port.`,
+      );
+      console.error(
+        `   You can set a different port with: PORT=3000 npm run dev`,
+      );
+      process.exit(1);
+    } else if (err.code === "ENOTSUP") {
+      console.error(
+        `❌ Cannot bind to 0.0.0.0:${port} - trying localhost instead...`,
+      );
+      server.listen(port, "127.0.0.1", () => {
+        log(`serving on port ${port} (localhost only)`);
+      });
+    } else {
+      console.error("❌ Server error:", err);
+      process.exit(1);
+    }
+  });
+
+  server.listen(port, "0.0.0.0", () => {
     log(`serving on port ${port}`);
   });
 })();

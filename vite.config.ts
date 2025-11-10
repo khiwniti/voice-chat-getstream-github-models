@@ -32,6 +32,33 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    proxy: {
+      "/api/messages/stream": {
+        target: "http://localhost:2222",
+        changeOrigin: true,
+        ws: true,
+      },
+      "/api": {
+        target: "http://localhost:2222",
+        changeOrigin: true,
+      },
+      "/credentials": {
+        target: "http://localhost:2222",
+        changeOrigin: true,
+      },
+      "/chat": {
+        target: "http://localhost:2222",
+        changeOrigin: true,
+      },
+      "/messages": {
+        target: "http://localhost:2222",
+        changeOrigin: true,
+      },
+      "/health": {
+        target: "http://localhost:2222",
+        changeOrigin: true,
+      },
+    },
     fs: {
       strict: true,
       deny: ["**/.*"],
