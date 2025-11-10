@@ -7,6 +7,7 @@ import { z } from "zod";
 import { optionalAuth, getCurrentUser } from "./auth";
 import { recordVoiceMessage, recordAIRequest, recordError } from "./monitoring";
 import { streamVideoService } from "./stream-video";
+import elevenLabsService from "./elevenlabs-tts";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const aiClient = new GitHubModelsClient();
@@ -237,71 +238,91 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/stream/credentials", optionalAuth, async (req, res) => {
     const user = getCurrentUser(req);
     if (user) {
-      console.log(`🎥 Generating Stream credentials for user: ${user.username || user.id}`);
+      console.log(
+        `🎥 Generating Stream credentials for user: ${user.username || user.id}`,
+      );
     }
 
     try {
       if (!streamVideoService.isAvailable()) {
         return res.status(503).json({
-          error: "Stream Video service not configured. Please set STREAM_API_KEY and STREAM_API_SECRET environment variables.",
+          error:
+            "Stream Video service not configured. Please set STREAM_API_KEY and STREAM_API_SECRET environment variables.",
           code: "STREAM_NOT_CONFIGURED",
         });
       }
 
-      const credentials = await streamVideoService.generateCallCredentials(user?.id);
+      const credentials = await streamVideoService.generateCallCredentials(
+        user?.id,
+      );
 
       res.json(credentials);
     } catch (error) {
       console.error("Error generating Stream credentials:", error);
-      recordError(error as Error, "/api/stream/credentials", "STREAM_CREDENTIALS_ERROR");
+      recordError(
+        error as Error,
+        "/api/stream/credentials",
+        "STREAM_CREDENTIALS_ERROR",
+      );
       res.status(500).json({
         error: "Failed to generate call credentials",
-        code: "STREAM_CREDENTIALS_ERROR"
+        code: "STREAM_CREDENTIALS_ERROR",
       });
     }
   });
 
   // Connect AI agent to call
-  app.post("/api/stream/:callType/:callId/connect", optionalAuth, async (req, res) => {
-    const user = getCurrentUser(req);
-    if (user) {
-      console.log(`🤖 Connecting AI agent for user: ${user.username || user.id}`);
-    }
-
-    try {
-      const { callType, callId } = req.params;
-
-      if (!streamVideoService.isAvailable()) {
-        return res.status(503).json({
-          error: "Stream Video service not configured",
-          code: "STREAM_NOT_CONFIGURED",
-        });
+  app.post(
+    "/api/stream/:callType/:callId/connect",
+    optionalAuth,
+    async (req, res) => {
+      const user = getCurrentUser(req);
+      if (user) {
+        console.log(
+          `🤖 Connecting AI agent for user: ${user.username || user.id}`,
+        );
       }
 
-      await streamVideoService.connectAIAgent(callType, callId);
+      try {
+        const { callType, callId } = req.params;
 
-      res.json({
-        success: true,
-        message: "AI agent connected successfully"
-      });
-    } catch (error: any) {
-      console.error("Error connecting AI agent:", error);
-      recordError(error as Error, "/api/stream/connect", "STREAM_AGENT_ERROR");
+        if (!streamVideoService.isAvailable()) {
+          return res.status(503).json({
+            error: "Stream Video service not configured",
+            code: "STREAM_NOT_CONFIGURED",
+          });
+        }
 
-      // Check for specific error types
-      if (error.message?.includes("OpenAI")) {
-        return res.status(503).json({
-          error: "OpenAI API key not configured. Please set OPENAI_API_KEY environment variable.",
-          code: "OPENAI_NOT_CONFIGURED"
+        await streamVideoService.connectAIAgent(callType, callId);
+
+        res.json({
+          success: true,
+          message: "AI agent connected successfully",
+        });
+      } catch (error: any) {
+        console.error("Error connecting AI agent:", error);
+        recordError(
+          error as Error,
+          "/api/stream/connect",
+          "STREAM_AGENT_ERROR",
+        );
+
+        // Check for specific error types
+        if (error.message?.includes("OpenAI")) {
+          return res.status(503).json({
+            error:
+              "OpenAI API key not configured. Please set OPENAI_API_KEY environment variable.",
+            code: "OPENAI_NOT_CONFIGURED",
+          });
+        }
+
+        res.status(500).json({
+          error: error.message || "Failed to connect AI agent",
+          code: "STREAM_AGENT_ERROR",
         });
       }
-
-      res.status(500).json({
-        error: error.message || "Failed to connect AI agent",
-        code: "STREAM_AGENT_ERROR"
-      });
-    }
-  });
+    },
+  );
 
   // Get call details
   app.get("/api/stream/:callType/:callId", optionalAuth, async (req, res) => {
@@ -323,43 +344,47 @@ export async function registerRoutes(app: Express): Promise<Server> {
       recordError(error as Error, "/api/stream/details", "STREAM_CALL_ERROR");
       res.status(500).json({
         error: "Failed to get call details",
-        code: "STREAM_CALL_ERROR"
+        code: "STREAM_CALL_ERROR",
       });
     }
   });
 
   // End call
-  app.post("/api/stream/:callType/:callId/end", optionalAuth, async (req, res) => {
-    const user = getCurrentUser(req);
-    if (user) {
-      console.log(`📞 Ending call for user: ${user.username || user.id}`);
-    }
-
-    try {
-      const { callType, callId } = req.params;
-
-      if (!streamVideoService.isAvailable()) {
-        return res.status(503).json({
-          error: "Stream Video service not configured",
-          code: "STREAM_NOT_CONFIGURED",
-        });
+  app.post(
+    "/api/stream/:callType/:callId/end",
+    optionalAuth,
+    async (req, res) => {
+      const user = getCurrentUser(req);
+      if (user) {
+        console.log(`📞 Ending call for user: ${user.username || user.id}`);
       }
 
-      await streamVideoService.endCall(callType, callId);
+      try {
+        const { callType, callId } = req.params;
 
-      res.json({
-        success: true,
-        message: "Call ended successfully"
-      });
-    } catch (error) {
-      console.error("Error ending call:", error);
-      recordError(error as Error, "/api/stream/end", "STREAM_END_ERROR");
-      res.status(500).json({
-        error: "Failed to end call",
-        code: "STREAM_END_ERROR"
-      });
-    }
-  });
+        if (!streamVideoService.isAvailable()) {
+          return res.status(503).json({
+            error: "Stream Video service not configured",
+            code: "STREAM_NOT_CONFIGURED",
+          });
+        }
+
+        await streamVideoService.endCall(callType, callId);
+
+        res.json({
+          success: true,
+          message: "Call ended successfully",
+        });
+      } catch (error) {
+        console.error("Error ending call:", error);
+        recordError(error as Error, "/api/stream/end", "STREAM_END_ERROR");
+        res.status(500).json({
+          error: "Failed to end call",
+          code: "STREAM_END_ERROR",
+        });
+      }
+    },
+  );
 
   // List active calls (admin/debug endpoint)
   app.get("/api/stream/calls/active", optionalAuth, async (req, res) => {
@@ -375,15 +400,186 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({
         calls,
-        count: calls.length
+        count: calls.length,
       });
     } catch (error) {
       console.error("Error listing calls:", error);
       recordError(error as Error, "/api/stream/calls", "STREAM_LIST_ERROR");
       res.status(500).json({
         error: "Failed to list active calls",
-        code: "STREAM_LIST_ERROR"
+        code: "STREAM_LIST_ERROR",
       });
+    }
+  });
+
+  // ============================================================================
+  // ElevenLabs TTS Routes (Premium Voice Quality)
+  // ============================================================================
+
+  // Check if ElevenLabs is configured
+  app.get("/api/tts/elevenlabs/status", (req, res) => {
+    const isConfigured = elevenLabsService.isConfigured();
+    res.json({
+      configured: isConfigured,
+      service: "ElevenLabs",
+    });
+  });
+
+  // Get available voices
+  app.get("/api/tts/elevenlabs/voices", async (req, res) => {
+    try {
+      if (!elevenLabsService.isConfigured()) {
+        return res.status(503).json({
+          error: "ElevenLabs not configured. Please set ELEVENLABS_API_KEY.",
+          code: "ELEVENLABS_NOT_CONFIGURED",
+        });
+      }
+
+      const voices = await elevenLabsService.getVoices();
+      res.json(voices);
+    } catch (error) {
+      console.error("Error fetching ElevenLabs voices:", error);
+      recordError(
+        error as Error,
+        "/api/tts/elevenlabs/voices",
+        "ELEVENLABS_VOICES_ERROR",
+      );
+      res.status(500).json({
+        error: "Failed to fetch voices",
+        code: "ELEVENLABS_VOICES_ERROR",
+      });
+    }
+  });
+
+  // Get usage statistics
+  app.get("/api/tts/elevenlabs/usage", async (req, res) => {
+    try {
+      if (!elevenLabsService.isConfigured()) {
+        return res.status(503).json({
+          error: "ElevenLabs not configured",
+          code: "ELEVENLABS_NOT_CONFIGURED",
+        });
+      }
+
+      const usage = await elevenLabsService.getUsage();
+      res.json(usage);
+    } catch (error) {
+      console.error("Error fetching usage:", error);
+      res.status(500).json({ error: "Failed to fetch usage statistics" });
+    }
+  });
+
+  // Synthesize speech (returns audio file)
+  app.post("/api/tts/elevenlabs/synthesize", async (req, res) => {
+    try {
+      if (!elevenLabsService.isConfigured()) {
+        return res.status(503).json({
+          error: "ElevenLabs not configured. Please set ELEVENLABS_API_KEY.",
+          code: "ELEVENLABS_NOT_CONFIGURED",
+        });
+      }
+
+      const { text, voiceId, language } = req.body;
+
+      if (!text) {
+        return res.status(400).json({ error: "Text is required" });
+      }
+
+      console.log(`🎙️ ElevenLabs TTS request: ${text.length} characters`);
+
+      // Optimize text for TTS
+      const optimizedText = elevenLabsService.optimizeText(text);
+
+      // Synthesize speech
+      const audioBuffer = await elevenLabsService.synthesize({
+        text: optimizedText,
+        voiceId,
+        language,
+      });
+
+      // Set response headers for audio
+      res.set({
+        "Content-Type": "audio/mpeg",
+        "Content-Length": audioBuffer.length,
+        "Cache-Control": "public, max-age=3600", // Cache for 1 hour
+      });
+
+      res.send(audioBuffer);
+    } catch (error: any) {
+      console.error("❌ ElevenLabs TTS error:", error);
+      recordError(
+        error as Error,
+        "/api/tts/elevenlabs/synthesize",
+        "ELEVENLABS_TTS_ERROR",
+      );
+
+      res.status(500).json({
+        error: error.message || "Failed to synthesize speech",
+        code: "ELEVENLABS_TTS_ERROR",
+      });
+    }
+  });
+
+  // Stream speech synthesis (for long texts)
+  app.post("/api/tts/elevenlabs/stream", async (req, res) => {
+    try {
+      if (!elevenLabsService.isConfigured()) {
+        return res.status(503).json({
+          error: "ElevenLabs not configured",
+          code: "ELEVENLABS_NOT_CONFIGURED",
+        });
+      }
+
+      const { text, voiceId, language } = req.body;
+
+      if (!text) {
+        return res.status(400).json({ error: "Text is required" });
+      }
+
+      console.log(
+        `🎙️ ElevenLabs TTS stream request: ${text.length} characters`,
+      );
+
+      // Optimize text
+      const optimizedText = elevenLabsService.optimizeText(text);
+
+      // Get stream
+      const audioStream = await elevenLabsService.synthesizeStream({
+        text: optimizedText,
+        voiceId,
+        language,
+      });
+
+      // Set response headers
+      res.set({
+        "Content-Type": "audio/mpeg",
+        "Transfer-Encoding": "chunked",
+        "Cache-Control": "no-cache",
+      });
+
+      // Pipe stream to response
+      audioStream.pipe(res);
+
+      audioStream.on("error", (error) => {
+        console.error("Stream error:", error);
+        if (!res.headersSent) {
+          res.status(500).json({ error: "Stream error" });
+        }
+      });
+    } catch (error) {
+      console.error("ElevenLabs stream error:", error);
+      recordError(
+        error as Error,
+        "/api/tts/elevenlabs/stream",
+        "ELEVENLABS_STREAM_ERROR",
+      );
+
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: "Failed to stream speech",
+          code: "ELEVENLABS_STREAM_ERROR",
+        });
+      }
     }
   });
 
