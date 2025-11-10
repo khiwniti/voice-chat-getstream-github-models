@@ -30,6 +30,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
+import { useElevenLabsTTS } from "@/hooks/useElevenLabsTTS";
 import { useStreamingChat } from "@/hooks/useStreamingChat";
 import { useLanguage } from "@/hooks/useLanguage";
 
@@ -57,10 +58,22 @@ export function ChatWidget() {
   const [detectedLanguage, setDetectedLanguage] = useState<string>("en");
   const [autoDetectLanguage, setAutoDetectLanguage] = useState<boolean>(true);
   const autoDetectRef = useRef(autoDetectLanguage);
+  // Use ElevenLabs TTS with automatic fallback to browser TTS
   const {
     speak,
     stop,
     isSpeaking,
+    isLoading: isTTSLoading,
+    isConfigured: isElevenLabsConfigured,
+    error: ttsError,
+  } = useElevenLabsTTS({
+    fallbackToBrowser: true, // Auto-fallback if ElevenLabs fails
+    autoPlay: true,
+    cacheAudio: true,
+  });
+
+  // Keep browser TTS available for settings UI
+  const {
     isSupported: isTTSSupported,
     isVoiceReady,
     updateSettings,
