@@ -2,11 +2,12 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { GitHubModelsClient } from "./github-models";
-import { insertMessageSchema } from "@shared/schema";
+import { insertMessageSchema, InsertMessageWithMetadata } from "@shared/schema";
 import { z } from "zod";
 import { optionalAuth, getCurrentUser } from "./auth";
 import { recordVoiceMessage, recordAIRequest, recordError } from "./monitoring";
 import { streamVideoService } from "./stream-video";
+import { registerVoiceChatRoutes } from "./voice-chat-routes";
 import elevenLabsService from "./elevenlabs-tts";
 import tavilyService from "./tavily-research";
 
@@ -173,9 +174,51 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         let fullResponse = "";
 
-        // Stream AI response
+        // Check if message needs web search
+        let enrichedContent = validatedData.content;
+        const needsSearch = tavilyService.needsWebSearch(validatedData.content);
+
+        if (needsSearch && tavilyService.isConfigured()) {
+          console.log("🔍 Message requires web search, performing research...");
+
+          try {
+            const searchQuery = tavilyService.generateSearchQuery(
+              validatedData.content,
+            );
+            const searchResults = await tavilyService.search({
+              query: searchQuery,
+              searchDepth: "basic",
+              maxResults: 3,
+              includeAnswer: true,
+            });
+
+            // Format search results for AI context
+            const researchContext = tavilyService.formatResultsForAI(
+              searchResults,
+              false,
+            );
+
+            // Enhance the user message with research context
+            enrichedContent = `${validatedData.content}
+
+[Research Context - Use this information to enhance your response]:
+${researchContext}`;
+
+            console.log(
+              `✅ Research completed: ${searchResults.results.length} results found`,
+            );
+          } catch (searchError: any) {
+            console.error(
+              "❌ Research failed, continuing without:",
+              searchError,
+            );
+            // Continue without research if it fails
+          }
+        }
+
+        // Stream AI response with potential research enhancement
         const stream = aiClient.chatStream(
-          validatedData.content,
+          enrichedContent,
           conversationHistory,
           isVoiceMode,
         );
@@ -194,13 +237,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Track successful AI streaming request
         recordAIRequest(true);
 
-        // Store complete AI response
+        // Store complete AI response with research indicator
         await storage.addMessage({
           role: "assistant",
           content: fullResponse,
           inputMode: validatedData.outputMode,
           outputMode: validatedData.outputMode,
-        });
+          metadata:
+            needsSearch && tavilyService.isConfigured()
+              ? { usedResearch: true }
+              : undefined,
+        } as InsertMessageWithMetadata);
 
         console.log("✅ Streaming completed and message stored");
       } catch (aiError: any) {
@@ -417,16 +464,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ElevenLabs TTS Routes (Premium Voice Quality)
   // ============================================================================
 
+  // TTS Status - Browser-only mode
+  app.get("/api/tts/coqui/status", async (req, res) => {
+    res.json({
+      available: false,
+      service: "Browser TTS Only",
+      message: "Using browser Speech Synthesis API - no server required",
+    });
+  });
+
+  // TTS Start - Browser-only mode
+  app.post("/api/tts/coqui/start", async (req, res) => {
+    res.json({
+      success: false,
+      message:
+        "Using browser Speech Synthesis API - no server startup required",
+      browserTTS: true,
+    });
+  });
+
+  // TTS Models - Browser-only mode
+  app.get("/api/tts/coqui/models", async (req, res) => {
+    res.json({
+      models: [],
+      message: "Using browser Speech Synthesis API - models managed by browser",
+    });
+  });
+
+  // TTS Synthesis - Browser-only mode
+  app.post("/api/tts/coqui/synthesize", async (req, res) => {
+    res.status(400).json({
+      error: "Server-side TTS disabled",
+      message: "Using browser Speech Synthesis API for TTS functionality",
+      browserTTS: true,
+    });
+  });
+
   // Check if ElevenLabs is configured
   app.get("/api/tts/elevenlabs/status", (req, res) => {
     const isConfigured = elevenLabsService.isConfigured();
     res.json({
       configured: isConfigured,
       service: "ElevenLabs",
+      message: isConfigured
+        ? "ElevenLabs TTS is ready"
+        : "ElevenLabs API key not configured",
     });
   });
 
-  // Get available voices
+  // Get available ElevenLabs voices
   app.get("/api/tts/elevenlabs/voices", async (req, res) => {
     try {
       if (!elevenLabsService.isConfigured()) {
@@ -452,7 +538,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get usage statistics
+  // Get ElevenLabs usage statistics
   app.get("/api/tts/elevenlabs/usage", async (req, res) => {
     try {
       if (!elevenLabsService.isConfigured()) {
@@ -470,7 +556,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Synthesize speech (returns audio file)
+  // Synthesize speech with ElevenLabs (returns audio file)
   app.post("/api/tts/elevenlabs/synthesize", async (req, res) => {
     try {
       if (!elevenLabsService.isConfigured()) {
@@ -737,6 +823,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       originalMessage: message,
     });
   });
+
+  // Register voice chat routes with GitHub Models integration
+  registerVoiceChatRoutes(app);
 
   const httpServer = createServer(app);
 
